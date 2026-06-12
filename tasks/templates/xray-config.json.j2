@@ -1,0 +1,124 @@
+{
+  "log": {
+    "loglevel": "warning",
+    "access": "/var/log/xray/access.log",
+    "error": "/var/log/xray/error.log"
+  },
+  "api": {
+    "tag": "api",
+    "services": ["HandlerService","StatsService"]
+  },
+  "policy": {
+    "levels": {
+      "0": {
+        "handshake": 3,
+        "statsUserDownlink": true,
+        "statsUserUplink": true
+      }
+    },
+    "system": {
+      "statsInboundUplink": true,
+      "statsInboundDownlink": true,
+      "statsOutboundDownlink": true,
+      "statsOutboundUplink": true
+    }
+  },
+  "routing": {
+    "domainStrategy": "IPIfNonMatch",
+    "rules": [
+      { "inboundTag": ["api"], "outboundTag": "api" },
+      { "ip": ["geoip:private"], "outboundTag": "block" },
+      { "domain": ["geosite:category-ads-all"], "outboundTag": "block" },
+      {
+        "domain": [
+          "regexp:^.*\\.ru$",
+          "regexp:^.*\\.su$",
+          "regexp:^.*\\.by$",
+          "regexp:^.*\\.xn--p1ai$",
+          "regexp:^.*\\.xn--90ais$",
+          "regexp:^.*\\.moscow$",
+          "domain:vk.com",
+          "domain:vk.me",
+          "domain:vk-cdn.net",
+          "domain:vk.company",
+          "domain:vkuserusercontent.com",
+          "domain:yandex.com",
+          "domain:yandex.net",
+          "domain:tinkoff.com",
+          "domain:rt.com",
+          "domain:tass.com",
+          "domain:sputniknews.com",
+          "domain:vgtrk.com",
+          "domain:russia.tv",
+          "domain:ren.tv",
+          "domain:1tv.com",
+          "domain:sberbank.com",
+          "domain:sber.com"
+        ],
+        "outboundTag": "block"
+      },
+      { "ip": ["geoip:ru"], "outboundTag": "block" },
+      { "network": "udp,tcp", "outboundTag": "direct" }
+    ]
+  },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "port": {{ xray_api_port }},
+      "protocol": "dokodemo-door",
+      "settings": {
+        "address": "127.0.0.1"
+      },
+      "sniffing": null,
+      "tag": "api"
+    },
+    {
+      "listen": "0.0.0.0",
+      "port": {{ xray_port }},
+      "protocol": "vless",
+      "settings": {
+        "capability": {
+          "dynamicConfig": true
+        },
+        "clients": {{ xray_clients | to_json }},
+        "decryption": "none",
+        "default": {
+          "level": 0
+        }
+      },
+      "sniffing": {
+        "destOverride": ["http", "tls", "quic"],
+        "enabled": true,
+        "routeOnly": true
+      },
+      "streamSettings": {
+        "network": "{{ xray_network_type | default('xhttp') }}",
+        "realitySettings": {
+          "privateKey": "{{ reality_private_key }}",
+          "publicKey": "{{ reality_public_key }}",
+          "serverNames": [
+            "{{ reality_server_name }}"
+          ],
+          "shortIds": ["5b1dfe412efc2771"],
+          "fingerprint": "{{ xray_fingerprint | default('edge') }}",
+          "show": false,
+          "target": "{{ reality_dest }}",
+          "xver": 0
+        },
+        "security": "reality"{% if xray_network_type | default('xhttp') == 'xhttp' %},
+        "xhttpSettings": {
+          "host": "",
+          "path": "/",
+          "mode": "auto"
+        }{% endif %}
+      },
+      "tag": "{{ xray_inbound_tag }}"
+    }
+  ],
+  "outbounds": [
+    { "tag": "direct", "protocol": "freedom" },
+
+    { "tag": "block", "protocol": "blackhole" }
+  ],
+  "stats": {}
+}

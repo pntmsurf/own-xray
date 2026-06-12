@@ -1,0 +1,163 @@
+---
+- name: Xray | Download Xray Install Script
+  ansible.builtin.get_url:
+    url: https://github.com/XTLS/Xray-install/raw/main/install-release.sh
+    dest: /tmp/xray-install.sh
+    mode: "0700"
+    force: false
+  tags: [xray, install]
+
+- name: Xray | Execute Xray Install Script natively
+  ansible.builtin.command: bash /tmp/xray-install.sh install
+  args:
+    creates: /usr/local/bin/xray
+  tags: [xray, install]
+
+- name: Xray | Prepare directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: "10001"
+    mode: "0770"
+  loop:
+    - "{{ xray_config_dir }}"
+    - "{{ key_dir }}"
+    - "/var/log/xray"
+  tags: [xray, setup, config]
+
+- name: Xray | Manage Reality Keys
+  tags: [xray, setup, keys, config]
+  block:
+    - name: Xray | Check if private key exists
+      ansible.builtin.stat:
+        path: "{{ key_dir }}/private.key"
+      register: priv_key_stat
+
+    - name: Xray | Generate Reality Keys
+      ansible.builtin.shell: |
+        /usr/local/bin/xray x25519 > {{ key_dir }}/keys.tmp
+        awk '/PrivateKey:/ {print $2}' {{ key_dir }}/keys.tmp > {{ key_dir }}/private.key
+        awk '/PublicKey/ {print $3}' {{ key_dir }}/keys.tmp > {{ key_dir }}/public.key
+        rm {{ key_dir }}/keys.tmp
+        chmod 0600 {{ key_dir }}/private.key {{ key_dir }}/public.key
+      when: not priv_key_stat.stat.exists
+      no_log: true
+
+    - name: Xray | Read keys
+      ansible.builtin.shell: "cat {{ key_dir }}/{{ item }}"
+      register: key_files
+      loop: [private.key, public.key]
+      changed_when: false
+      no_log: true
+
+    - name: Xray | Set key facts
+      ansible.builtin.set_fact:
+        reality_private_key: "{{ key_files.results[0].stdout | trim }}"
+        reality_public_key: "{{ key_files.results[1].stdout | trim }}"
+      no_log: true
+
+- name: Xray | Preserve dynamic state
+  tags: [xray, config]
+  block:
+    - name: Xray | Check if config already exists
+      ansible.builtin.stat:
+        path: "{{ xray_config_file }}"
+      register: xray_config_stat
+
+    - name: Xray | Read existing config
+      ansible.builtin.slurp:
+        src: "{{ xray_config_file }}"
+      register: existing_xray_config
+      when: xray_config_stat.stat.exists
+
+    - name: Xray | Extract existing vless clients
+      ansible.builtin.set_fact:
+        existing_xray_clients: >-
+          {{
+            ((existing_xray_config['content'] | b64decode | from_json)['inbounds']
+            | selectattr('protocol', 'equalto', 'vless')
+            | map(attribute='settings.clients')
+            | first) | default([])
+          }}
+      when: xray_config_stat.stat.exists
+  ignore_errors: true
+
+- name: Xray | Ensure at least one client exists
+  tags: [xray, config]
+  block:
+    - name: Xray | Check if we need to generate a new client
+      ansible.builtin.set_fact:
+        need_new_client: "{{ existing_xray_clients is not defined or existing_xray_clients | length == 0 }}"
+
+    - name: Xray | Generate new client UUID
+      ansible.builtin.command: python3 -c 'import uuid; print(uuid.uuid4())'
+      register: uuid_gen
+      when: need_new_client
+      changed_when: false
+
+    - name: Xray | Define default client
+      ansible.builtin.set_fact:
+        default_client:
+          id: "{{ uuid_gen.stdout | trim }}"
+          email: "default@pntmsurf"
+          flow: "{{ 'xtls-rprx-vision' if xray_network_type | default('xhttp') == 'tcp' else '' }}"
+      when: need_new_client
+
+    - name: Xray | Append default client to list
+      ansible.builtin.set_fact:
+        xray_clients: "{{ [default_client] if need_new_client else existing_xray_clients }}"
+
+- name: Xray | Render Config Templates
+  ansible.builtin.template:
+    src: "templates/xray-config.json.j2"
+    dest: "{{ xray_config_file }}"
+    owner: root
+    group: "10001"
+    mode: "0660"
+  notify: Restart Xray
+  tags: [xray, config, xray-config]
+
+- name: Xray | Configure Firewall
+  community.general.ufw:
+    rule: allow
+    port: "{{ xray_port }}"
+    proto: tcp
+  tags: [xray, firewall]
+
+- name: Xray | Create systemd override directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/xray.service.d
+    state: directory
+    mode: "0755"
+  tags: [xray, service]
+
+- name: Xray | Ensure service runs as root to access configs
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/xray.service.d/user.conf
+    content: |
+      [Service]
+      User=root
+      Group=root
+    mode: "0644"
+  notify: Restart Xray
+  tags: [xray, service, config]
+
+- name: Xray | Ensure Xray Service is Started
+  ansible.builtin.systemd:
+    name: xray
+    enabled: yes
+    state: started
+    daemon_reload: yes
+  tags: [xray, service]
+
+- name: Xray | Display VLESS connection link
+  ansible.builtin.debug:
+    msg:
+      - "=================================================="
+      - "VPN DEPLOYMENT SUCCESSFUL!"
+      - "=================================================="
+      - "VLESS Connection URI:"
+      - "vless://{{ xray_clients[0].id }}@{{ ansible_host | default(inventory_hostname) }}:{{ xray_port }}?encryption=none&security=reality&sni={{ reality_server_name }}&pbk={{ reality_public_key }}&fp={{ xray_fingerprint | default('chrome') }}&type={{ xray_network_type | default('xhttp') }}{{ '&flow=xtls-rprx-vision' if xray_network_type | default('xhttp') == 'tcp' else '&path=%2F' }}#OwnXray-{{ xray_network_type | default('xhttp') }}"
+      - "=================================================="
+  tags: [xray, info]

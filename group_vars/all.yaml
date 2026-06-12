@@ -1,0 +1,13 @@
+---
+ansible_python_interpreter: /usr/bin/python3
+
+xray_config_dir: "/usr/local/etc/xray"
+xray_config_file: "{{ xray_config_dir }}/config.json"
+key_dir: "{{ xray_config_dir }}/keys"
+xray_port: 443
+xray_api_port: 32768
+xray_inbound_tag: "vless-inbound"
+xray_network_type: "xhttp"
+xray_fingerprint: "chrome"
+reality_dest: "dl.google.com:443"
+reality_server_name: "dl.google.com"

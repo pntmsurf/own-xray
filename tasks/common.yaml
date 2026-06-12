@@ -1,0 +1,73 @@
+---
+- name: Common | Manage APT locks safely
+  block:
+    - name: Common | Stop unattended-upgrades
+      ansible.builtin.systemd:
+        name: unattended-upgrades
+        state: stopped
+      register: unattended_upgrades_stop
+      ignore_errors: true
+
+    - name: Common | Update apt cache and install base packages
+      ansible.builtin.apt:
+        update_cache: yes
+        cache_valid_time: 86400
+        lock_timeout: 300
+        name:
+          - software-properties-common
+          - gnupg2
+          - "linux-headers-{{ ansible_kernel }}"
+          - git
+          - curl
+          - xxd
+          - iproute2
+          - ufw
+        state: present
+  always:
+    - name: Common | Restart unattended-upgrades
+      ansible.builtin.systemd:
+        name: unattended-upgrades
+        state: started
+      ignore_errors: true
+  tags: [common, apt]
+
+- name: Common | Aggressive network tuning
+  ansible.posix.sysctl:
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+    state: present
+    reload: yes
+  loop:
+    - { name: "net.ipv4.ip_forward", value: "1" }
+    - { name: "net.core.default_qdisc", value: "fq" }
+    - { name: "net.ipv4.tcp_congestion_control", value: "bbr" }
+    - { name: "net.core.rmem_max", value: "16777216" }
+    - { name: "net.core.wmem_max", value: "16777216" }
+    - { name: "net.ipv4.tcp_rmem", value: "4096 87380 16777216" }
+    - { name: "net.ipv4.tcp_wmem", value: "4096 65536 16777216" }
+    - { name: "net.ipv4.tcp_low_latency", value: "1" }
+    - { name: "net.ipv4.tcp_fastopen", value: "3" }
+    - { name: "net.core.netdev_max_backlog", value: "5000" }
+    - { name: "net.core.somaxconn", value: "1024" }
+  tags: [common, sysctl]
+
+- name: Common | Increase open file limits
+  community.general.pam_limits:
+    domain: "*"
+    limit_type: "{{ item.type }}"
+    limit_item: nofile
+    value: "1048576"
+  loop:
+    - { type: soft }
+    - { type: hard }
+  tags: [common, limits]
+
+- name: Common | Enable basic UFW Firewall Rules
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+    state: enabled
+  loop:
+    - "22"
+  tags: [common, firewall]

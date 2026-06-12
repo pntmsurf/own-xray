@@ -1,0 +1,17 @@
+---
+- name: Deploy VPN Nodes
+  hosts: all
+  become: yes
+  gather_facts: yes
+
+  handlers:
+    - import_tasks: handlers/main.yaml
+
+  tasks:
+    - name: Core | Setup
+      include_tasks: tasks/common.yaml
+      tags: [common, setup]
+
+    - name: Proxy | Xray
+      include_tasks: tasks/xray.yaml
+      tags: [xray, config]
